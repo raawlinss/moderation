@@ -1,0 +1,67 @@
+const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
+const db = require('../../database/db');
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('autorole')
+    .setDescription('Otomatik rol ayarları')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+    .setDMPermission(false)
+    .addSubcommand(s => s
+      .setName('set')
+      .setDescription('Yeni üyelere verilecek rolü ayarlar')
+      .addRoleOption(o => o.setName('rol').setDescription('Otomatik verilecek rol').setRequired(true)))
+    .addSubcommand(s => s
+      .setName('kaldir')
+      .setDescription('Otomatik rol özelliğini kaldırır'))
+    .addSubcommand(s => s
+      .setName('goster')
+      .setDescription('Mevcut otomatik rol ayarını gösterir')),
+
+  async execute(interaction) {
+    const sub = interaction.options.getSubcommand();
+
+    if (sub === 'set') {
+      const role = interaction.options.getRole('rol');
+
+      if (role.managed)   return interaction.reply({ content: '❌ Bot rolleri otomatik rol olarak ayarlanamaz.', ephemeral: true });
+      if (role.id === interaction.guild.id) return interaction.reply({ content: '❌ @everyone rolü ayarlanamaz.', ephemeral: true });
+
+      const me = interaction.guild.members.me;
+      if (role.position >= me.roles.highest.position)
+        return interaction.reply({ content: '❌ Bu rol benim rolümden yüksek.', ephemeral: true });
+
+      db.getGuild(interaction.guild.id); // Ensure exists
+      db.setGuild(interaction.guild.id, { auto_role: role.id });
+
+      return interaction.reply({
+        embeds: [new EmbedBuilder()
+          .setColor(0x00FF88)
+          .setTitle('✅ Otomatik Rol Ayarlandı')
+          .addFields({ name: 'Rol', value: `${role} (${role.id})` })
+          .setTimestamp()
+        ]
+      });
+    }
+
+    if (sub === 'kaldir') {
+      db.setGuild(interaction.guild.id, { auto_role: null });
+      return interaction.reply({ content: '✅ Otomatik rol kaldırıldı.', ephemeral: true });
+    }
+
+    if (sub === 'goster') {
+      const settings = db.getGuild(interaction.guild.id);
+      if (!settings.auto_role) return interaction.reply({ content: '❌ Otomatik rol ayarlı değil.', ephemeral: true });
+
+      const role = interaction.guild.roles.cache.get(settings.auto_role);
+      return interaction.reply({
+        embeds: [new EmbedBuilder()
+          .setColor(0x5865F2)
+          .setTitle('ℹ️ Otomatik Rol')
+          .addFields({ name: 'Rol', value: role ? `${role} (${role.id})` : `Silinmiş rol: ${settings.auto_role}` })
+        ],
+        ephemeral: true
+      });
+    }
+  }
+};

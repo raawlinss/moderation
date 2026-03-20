@@ -1,0 +1,64 @@
+const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
+const db = require('../../database/db');
+const { logMod } = require('../utils/modLog');
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('warn')
+    .setDescription('Bir üyeye uyarı verir')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .setDMPermission(false)
+    .addUserOption(o => o.setName('kullanici').setDescription('Uyarı verilecek kullanıcı').setRequired(true))
+    .addStringOption(o => o.setName('sebep').setDescription('Uyarı sebebi').setRequired(true)),
+
+  async execute(interaction) {
+    const target = interaction.options.getMember('kullanici');
+    const reason = interaction.options.getString('sebep');
+
+    if (!target) return interaction.reply({ content: '❌ Kullanıcı bulunamadı.', ephemeral: true });
+    if (target.id === interaction.user.id) return interaction.reply({ content: '❌ Kendinizi uyaramazsınız.', ephemeral: true });
+
+    await interaction.deferReply();
+
+    db.addWarning(interaction.guild.id, target.id, interaction.user.id, reason);
+    const warnings = db.getWarnings(interaction.guild.id, target.id);
+    const count    = warnings.length;
+
+    // DM uyarısı
+    await target.send({
+      embeds: [new EmbedBuilder()
+        .setColor(0xFFD700)
+        .setTitle(`⚠️ ${interaction.guild.name} - Uyarı Aldınız`)
+        .addFields(
+          { name: 'Sebep', value: reason },
+          { name: 'Toplam Uyarı', value: `${count}` }
+        )
+        .setTimestamp()
+      ]
+    }).catch(() => {});
+
+    const embed = new EmbedBuilder()
+      .setColor(0xFFD700)
+      .setTitle('⚠️ Kullanıcı Uyarıldı')
+      .setThumbnail(target.user.displayAvatarURL())
+      .addFields(
+        { name: 'Kullanıcı', value: `${target.user.tag}\n\`${target.id}\``, inline: true },
+        { name: 'Moderatör', value: interaction.user.tag, inline: true },
+        { name: 'Toplam Uyarı', value: `${count}`, inline: true },
+        { name: 'Sebep', value: reason }
+      )
+      .setTimestamp();
+
+    // Otomatik aksiyon eşikleri
+    if (count >= 5) {
+      embed.addFields({ name: '🔨 Otomatik Aksiyon', value: '5 uyarı → Ban uygulandı!' });
+      await target.ban({ reason: '5 uyarı limitine ulaşıldı - otomatik ban' }).catch(() => {});
+    } else if (count >= 3) {
+      embed.addFields({ name: '🔇 Otomatik Aksiyon', value: '3 uyarı → 1 saat mute uygulandı!' });
+      await target.timeout(3600000, '3 uyarı limitine ulaşıldı - otomatik mute').catch(() => {});
+    }
+
+    await interaction.editReply({ embeds: [embed] });
+    await logMod(interaction.guild, 'WARN', target.user, interaction.user, reason, `Uyarı #${count}`);
+  }
+};

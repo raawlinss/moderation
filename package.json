@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fluxer — Bot Yok</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body class="dashboard-body">
+  <%- include('../partials/navbar') %>
+  <div class="error-page">
+    <div class="error-code" style="font-size:4rem">🤖</div>
+    <h2><%= guild.name %> sunucusunda bot yok!</h2>
+    <p>Botu sunucuya ekleyerek yönetmeye başlayabilirsin.</p>
+    <div style="display:flex;gap:1rem;margin-top:1.5rem">
+      <a href="<%= botInvite %>" class="btn btn-primary" target="_blank">🤖 Botu Ekle</a>
+      <a href="/dashboard" class="btn btn-secondary">← Geri</a>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,175 @@
+const express = require('express');
+const { body, param, validationResult } = require('express-validator');
+const rateLimit = require('express-rate-limit');
+const router  = express.Router();
+const db      = require('../../database/db');
+
+// ─── Middleware ──────────────────────────────────────────────────────────────
+function requireAuth(req, res, next) {
+  if (!req.session.user) return res.status(401).json({ error: 'Giriş yapılmamış.' });
+  next();
+}
+
+function requireGuildAccess(req, res, next) {
+  const guildId = req.params.guildId || req.body.guildId;
+  const guild   = req.session.user.guilds.find(g => g.id === guildId);
+  if (!guild) return res.status(403).json({ error: 'Bu sunucuya erişim yetkiniz yok.' });
+  req.userGuild = guild;
+  next();
+}
+
+function validate(req, res, next) {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ error: errors.array()[0].msg });
+  next();
+}
+
+const apiLimiter = rateLimit({ windowMs: 60_000, max: 60 });
+router.use(requireAuth, apiLimiter);
+
+// ─── POST /api/guild/:guildId/settings ─ Genel ayarları güncelle ────────────
+router.post('/guild/:guildId/settings',
+  requireGuildAccess,
+  [
+    body('mod_log_channel').optional().isString().trim(),
+    body('welcome_channel').optional().isString().trim(),
+    body('welcome_message').optional().isString().trim().isLength({ max: 500 }),
+    body('auto_role').optional().isString().trim(),
+    body('link_filter').optional().isBoolean(),
+  ],
+  validate,
+  (req, res) => {
+    const guildId = req.params.guildId;
+    const allowed = ['mod_log_channel','welcome_channel','welcome_message','auto_role','link_filter'];
+    const data    = {};
+
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) {
+        data[key] = req.body[key] === '' ? null : req.body[key];
+        if (key === 'link_filter') data[key] = req.body[key] === 'true' || req.body[key] === true ? 1 : 0;
+      }
+    }
+
+    db.getGuild(guildId); // ensure exists
+    db.setGuild(guildId, data);
+    res.json({ success: true });
+  }
+);
+
+// ─── POST /api/guild/:guildId/links ─ Link whitelist/blacklist güncelle ──────
+router.post('/guild/:guildId/links',
+  requireGuildAccess,
+  [
+    body('whitelist').isArray(),
+    body('blacklist').isArray(),
+  ],
+  validate,
+  (req, res) => {
+    const guildId = req.params.guildId;
+    const whitelist = req.body.whitelist.map(s => String(s).trim().toLowerCase()).filter(Boolean).slice(0, 50);
+    const blacklist = req.body.blacklist.map(s => String(s).trim().toLowerCase()).filter(Boolean).slice(0, 50);
+
+    db.setGuild(guildId, {
+      link_whitelist: JSON.stringify(whitelist),
+      link_blacklist: JSON.stringify(blacklist),
+    });
+    res.json({ success: true });
+  }
+);
+
+// ─── GET /api/guild/:guildId/regex ─ Regex listele ──────────────────────────
+router.get('/guild/:guildId/regex', requireGuildAccess, (req, res) => {
+  const patterns = db.getRegexPatterns(req.params.guildId);
+  res.json(patterns);
+});
+
+// ─── POST /api/guild/:guildId/regex ─ Regex ekle ─────────────────────────────
+router.post('/guild/:guildId/regex',
+  requireGuildAccess,
+  [
+    body('pattern').isString().trim().notEmpty().withMessage('Pattern boş olamaz.').isLength({ max: 500 }),
+    body('flags').optional().isString().matches(/^[gimsuy]*$/),
+    body('action').isIn(['delete','warn','mute','ban']),
+    body('description').optional().isString().trim().isLength({ max: 200 }),
+    body('warn_user').optional().isBoolean(),
+    body('log_mod').optional().isBoolean(),
+  ],
+  validate,
+  (req, res) => {
+    const guildId = req.params.guildId;
+    const { pattern, flags, action, description, warn_user, log_mod } = req.body;
+
+    // Regex geçerliliğini test et
+    try { new RegExp(pattern, flags || 'gi'); }
+    catch { return res.status(400).json({ error: 'Geçersiz regex pattern.' }); }
+
+    // Duplicate kontrolü
+    const exists = db.prepare('SELECT id FROM regex_patterns WHERE guild_id = ? AND pattern = ?')
+      .get(guildId, pattern);
+    if (exists) return res.status(400).json({ error: 'Bu pattern zaten mevcut.' });
+
+    // Sunucu başına limit: 50 pattern
+    const count = db.prepare('SELECT COUNT(*) as c FROM regex_patterns WHERE guild_id = ?').get(guildId).c;
+    if (count >= 50) return res.status(400).json({ error: 'Maksimum 50 regex pattern eklenebilir.' });
+
+    const result = db.prepare(`
+      INSERT INTO regex_patterns (guild_id, pattern, flags, action, description, warn_user, log_mod)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      guildId, pattern, flags || 'gi', action,
+      description || '', warn_user ? 1 : 0, log_mod !== false ? 1 : 0
+    );
+
+    res.json({ success: true, id: result.lastInsertRowid });
+  }
+);
+
+// ─── PATCH /api/guild/:guildId/regex/:id ─ Regex toggle enable/disable ──────
+router.patch('/guild/:guildId/regex/:id',
+  requireGuildAccess,
+  [param('id').isInt()],
+  validate,
+  (req, res) => {
+    const { guildId, id } = req.params;
+    const row = db.prepare('SELECT * FROM regex_patterns WHERE id = ? AND guild_id = ?').get(id, guildId);
+    if (!row) return res.status(404).json({ error: 'Pattern bulunamadı.' });
+
+    db.prepare('UPDATE regex_patterns SET enabled = ? WHERE id = ?').run(row.enabled ? 0 : 1, id);
+    res.json({ success: true, enabled: !row.enabled });
+  }
+);
+
+// ─── DELETE /api/guild/:guildId/regex/:id ─ Regex sil ───────────────────────
+router.delete('/guild/:guildId/regex/:id',
+  requireGuildAccess,
+  [param('id').isInt()],
+  validate,
+  (req, res) => {
+    const { guildId, id } = req.params;
+    const result = db.prepare('DELETE FROM regex_patterns WHERE id = ? AND guild_id = ?').run(id, guildId);
+    if (result.changes === 0) return res.status(404).json({ error: 'Pattern bulunamadı.' });
+    res.json({ success: true });
+  }
+);
+
+// ─── POST /api/regex/test ─ Pattern test et ──────────────────────────────────
+router.post('/regex/test',
+  [
+    body('pattern').isString().notEmpty(),
+    body('flags').optional().isString(),
+    body('testText').isString().notEmpty(),
+  ],
+  validate,
+  (req, res) => {
+    const { pattern, flags, testText } = req.body;
+    try {
+      const re      = new RegExp(pattern, flags || 'gi');
+      const matches = [...testText.matchAll(re)].map(m => m[0]);
+      res.json({ success: true, matched: matches.length > 0, matches });
+    } catch (err) {
+      res.status(400).json({ error: 'Geçersiz regex: ' + err.message });
+    }
+  }
+);
+
+module.exports = router;

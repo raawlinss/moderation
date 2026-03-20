@@ -1,0 +1,63 @@
+const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
+const db = require('../../database/db');
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('uyarilar')
+    .setDescription('Uyarı yönetimi')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .setDMPermission(false)
+    .addSubcommand(s => s
+      .setName('listele')
+      .setDescription('Kullanıcının uyarılarını listeler')
+      .addUserOption(o => o.setName('kullanici').setDescription('Kullanıcı').setRequired(true)))
+    .addSubcommand(s => s
+      .setName('sil')
+      .setDescription('Bir uyarıyı siler')
+      .addIntegerOption(o => o.setName('id').setDescription('Uyarı ID').setRequired(true)))
+    .addSubcommand(s => s
+      .setName('temizle')
+      .setDescription("Kullanıcının tüm uyarılarını siler")
+      .addUserOption(o => o.setName('kullanici').setDescription('Kullanıcı').setRequired(true))),
+
+  async execute(interaction) {
+    const sub = interaction.options.getSubcommand();
+
+    if (sub === 'listele') {
+      const target   = interaction.options.getUser('kullanici');
+      const warnings = db.getWarnings(interaction.guild.id, target.id);
+
+      if (warnings.length === 0) {
+        return interaction.reply({ content: `✅ ${target.tag} adlı kullanıcının hiç uyarısı yok.`, ephemeral: true });
+      }
+
+      const embed = new EmbedBuilder()
+        .setColor(0xFFD700)
+        .setTitle(`⚠️ ${target.tag} - Uyarılar (${warnings.length})`)
+        .setThumbnail(target.displayAvatarURL());
+
+      warnings.slice(0, 10).forEach(w => {
+        const date = new Date(w.created_at * 1000).toLocaleDateString('tr-TR');
+        embed.addFields({ name: `#${w.id} | ${date}`, value: w.reason });
+      });
+
+      return interaction.reply({ embeds: [embed], ephemeral: true });
+    }
+
+    if (sub === 'sil') {
+      const id = interaction.options.getInteger('id');
+      const w  = db.prepare('SELECT * FROM warnings WHERE id = ? AND guild_id = ?')
+        .get(id, interaction.guild.id);
+      if (!w) return interaction.reply({ content: `❌ #${id} ID'li uyarı bulunamadı.`, ephemeral: true });
+      db.prepare('DELETE FROM warnings WHERE id = ?').run(id);
+      return interaction.reply({ content: `✅ #${id} ID'li uyarı silindi.`, ephemeral: true });
+    }
+
+    if (sub === 'temizle') {
+      const target = interaction.options.getUser('kullanici');
+      const result = db.prepare('DELETE FROM warnings WHERE guild_id = ? AND user_id = ?')
+        .run(interaction.guild.id, target.id);
+      return interaction.reply({ content: `✅ ${target.tag} adlı kullanıcının ${result.changes} uyarısı silindi.`, ephemeral: true });
+    }
+  }
+};

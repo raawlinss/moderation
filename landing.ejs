@@ -1,0 +1,49 @@
+const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+
+const BOT_INVITE  = 'https://discord.com/oauth2/authorize?client_id=1484497198359249016&permissions=8&integration_type=0&scope=bot';
+const DASHBOARD   = process.env.DASHBOARD_URL || 'https://your-domain.com';
+
+const COMMANDS = [
+  { name: '/ban',              desc: 'Kullanıcıyı yasakla',                  perm: 'Ban Members' },
+  { name: '/kick',             desc: 'Kullanıcıyı at',                       perm: 'Kick Members' },
+  { name: '/mute',             desc: 'Kullanıcıyı sustur (60s–7gün timeout)', perm: 'Moderate Members' },
+  { name: '/unmute',           desc: "Kullanıcının susturmasını kaldır",      perm: 'Moderate Members' },
+  { name: '/warn',             desc: 'Uyarı ver (3→mute, 5→ban otomatik)',   perm: 'Moderate Members' },
+  { name: '/uyarilar listele', desc: "Kullanıcının uyarılarını listele",     perm: 'Moderate Members' },
+  { name: '/uyarilar sil',     desc: 'ID ile tekil uyarı sil',               perm: 'Moderate Members' },
+  { name: '/uyarilar temizle', desc: "Tüm uyarıları temizle",               perm: 'Moderate Members' },
+  { name: '/temizle',          desc: 'Kanaldan mesaj sil (1-100)',            perm: 'Manage Messages' },
+  { name: '/autorole set',     desc: 'Yeni üyelere otomatik rol ata',        perm: 'Manage Roles' },
+  { name: '/autorole kaldir',  desc: 'Otomatik rolü kaldır',                perm: 'Manage Roles' },
+];
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('help')
+    .setDescription('Tüm Fluxer komutlarını listeler')
+    .setDMPermission(false),
+
+  async execute(interaction) {
+    const embed = new EmbedBuilder()
+      .setColor(0x5865F2)
+      .setTitle('⚡ Fluxer — Komut Listesi')
+      .setDescription('Tüm komutlar slash `/` ile kullanılır.')
+      .setThumbnail(interaction.client.user.displayAvatarURL())
+      .addFields({
+        name: '🛡️ Moderasyon Komutları',
+        value: COMMANDS.map(c => `\`${c.name}\` — ${c.desc}\n> *${c.perm}*`).join('\n\n')
+      })
+      .addFields({
+        name: '🤖 Otomatik Koruma',
+        value: '• **Anti-Spam** — 4sn içinde 5+ mesaj → 5dk mute\n• **Regex Filtresi** — Dashboard\'dan yönet\n• **Link Engelleme** — Whitelist/Blacklist sistemi'
+      })
+      .addFields({
+        name: '🌐 Linkler',
+        value: `[Dashboard](${DASHBOARD}) • [Botu Ekle](${BOT_INVITE})`
+      })
+      .setFooter({ text: 'Fluxer Bot • Client ID: 1484497198359249016' })
+      .setTimestamp();
+
+    await interaction.reply({ embeds: [embed], ephemeral: true });
+  }
+};
